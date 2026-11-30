@@ -15,10 +15,11 @@ turns LangSmith experiments into a merge verdict that can block a pull request.
 |---|---|
 | `eval_kit.config` | `eval.toml` schema and loader: any invalid value stops the tool before a single API call |
 | `eval_kit.trajectory` | step-level checks of tool calls, without any LLM: allowed transitions (DAG), argument provenance (no invented parameter), safety gates |
-| `eval_kit.stats` | paired bootstrap confidence intervals, resampling whole scenarios |
+| `eval_kit.stats` | paired bootstrap intervals (resampling whole scenarios), pass^k consistency, the gate's power (minimum detectable drop), judge/human agreement (Cohen's kappa and its interval) |
 | `eval_kit.experiments` | runs the agent on a frozen dataset version and reads the scores (LangSmith `runs.query`) |
 | `eval_kit.judges` | frozen LLM judges: dated model (alias refused), temperature 0, data kept apart from instructions in escaped `<data>` tags, strict JSON verdict (anything else is an error, never a pass), prompt fingerprint |
-| `eval_kit.gate` | the merge verdict: safety rules (zero tolerance), primary metrics (non-inferiority with a margin), secondary metrics (report only) |
+| `eval_kit.gate` | the merge verdict: safety rules (zero tolerance), primary metrics (non-inferiority with a margin), secondary metrics, pass^k and power (report only) |
+| `eval_kit.calibration` | measures an LLM judge against human labels and applies principle P4 (may it block?) |
 
 ## Layout
 
@@ -26,11 +27,12 @@ turns LangSmith experiments into a merge verdict that can block a pull request.
 src/eval_kit/
   config/        models.py (eval.toml schema), loader.py (load_config)
   trajectory/    step.py, adapters.py, transitions.py, arguments.py, safety_gates.py, engine.py
-  stats/         bootstrap.py
+  stats/         bootstrap.py, consistency.py (pass^k), power.py (detectable drop), agreement.py (kappa)
   experiments/   runner.py (run on the frozen dataset), results.py (read the scores)
   judges/        prompt.py (protected prompt, fingerprint), judge.py (Judge, strict verdict)
   gate/          decision.py (safety, non-inferiority, report)
-  cli.py         the evalkit command (run, gate)
+  calibration.py judge vs human labels: kappa, interval, P4 verdict, disagreements
+  cli.py         the evalkit command (run, gate, calibrate)
 tests/           one folder per subpackage, no network
 docs/DESIGN.md   principles, threat model, statistics and build plan
 ```
@@ -83,6 +85,8 @@ outils_corrects   = 5
 ```bash
 uv run evalkit run  --config eval.toml   # run an experiment (e.g. to create a first baseline)
 uv run evalkit gate --config eval.toml   # run the candidate, compare it to [baseline], decide
+uv run evalkit calibrate --evaluator message_conforme --labels data/calibration/message_conforme.csv
+                                         # measure an LLM judge against human labels (see below)
 ```
 
 Each run traces the agent only (one trace per example and repetition): evaluators
@@ -130,8 +134,49 @@ def message_conforme(outputs):
 Expose the judge on the evaluator (`message_conforme.judge = polite`): `evalkit` then
 refuses a judge whose model is not `[judge] model`, and records each judge's fingerprint
 (`judge_hashes`) in the experiment metadata. The model must be dated, and must not be
-the agent's model when `[project] agent_model` is set. An answer that is not exactly `{"reason": str, "verdict": bool}` raises
-`JudgeError`: the score is then missing and the gate fails closed.
+the agent's model when `[project] agent_model` is set. An answer that is not exactly
+`{"reason": str, "verdict": bool}` raises `JudgeError`: the score is then missing and the
+gate fails closed.
+
+## Calibrating a judge (principle P4)
+
+An LLM judge may block a merge only when it agrees with a human beyond chance:
+**Cohen's kappa ≥ 0.6** and the **lower bound of its 95% bootstrap interval ≥ 0.4**.
+Until then, keep its evaluator in `[rules] secondary`.
+
+1. A human labels agent outputs, **blind** (without the judge's verdict), in a CSV with
+   columns `id`, `input`, `human` (`OK` or `KO`) and the output fields the evaluator reads
+   (e.g. `decision`, `refund_amount`, `message`). Every row must be labelled.
+2. Run the evaluator on the same items and compare:
+
+```bash
+uv run evalkit calibrate --evaluator message_conforme --labels data/calibration/message_conforme.csv
+```
+
+```
+calibration of message_conforme on 80 labelled items
+  judge OK / human OK : 62      judge KO / human KO : 16
+  judge OK / human KO : 0       judge KO / human OK : 2
+kappa 0.93, 95% CI [0.80; 1.00]
+verdict: message_conforme may block (P4: kappa >= 0.6 and lower bound >= 0.4)
+disagreements:
+  m02  human OK, judge KO : <the judge's reason>
+```
+
+The evaluator receives `inputs` and/or `outputs` as its signature asks; a judge call
+costs one LLM request per item and no LangSmith trace.
+
+Lessons from the first calibration (refund-agent, `data/calibration/README.md`):
+
+- **Label enough items**: with kappa 0.66, 20 labels give an interval down to 0.23, 80 labels
+  down to 0.48. Plan 60 to 80.
+- **Include deliberately bad outputs**: real outputs are mostly fine, and kappa needs KO
+  items. They also reveal blind spots that the judge and the human share, which kappa alone
+  cannot see.
+- **Never quote the labelled items in the judge's prompt**: that inflates the measure.
+- **Adjudicate, and log it**: re-read only the disputed items against the criteria, record
+  the labels before and after. After prompt changes or adjudication on the same set, the
+  measure is optimistic; only a fresh blind set gives an unbiased one.
 
 ## Tests
 
@@ -142,7 +187,7 @@ OPENAI_API_KEY=... uv run pytest tests/judges/test_adversarial_live.py  # real j
 
 ## Status
 
-Done: config, trajectory engine, statistics, experiment runner and score reader,
-gate decision, `evalkit` command line, refund-agent migration (step 2), frozen LLM
-judges (step 3, eval-kit side). Next: refund-agent judges on eval_kit.judges, then
-statistics (minimum detectable effect, pass^k consistency, judge/human kappa).
+Done (steps 1 to 5 of `docs/DESIGN.md`): config, trajectory engine, experiment runner and
+score reader, gate decision, `evalkit` command line, frozen LLM judges, statistics (pass^k,
+minimum detectable drop, kappa), judge calibration. Next: graph, RAG and chat profiles,
+`evalkit init`, and online evaluation in production.
