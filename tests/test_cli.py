@@ -105,3 +105,60 @@ def test_project_env_file_is_loaded_without_overriding(project, monkeypatch, tmp
     assert os.environ["EVALKIT_TEST_KEY"] == "from-file"        # missing: read from .env
     assert os.environ["EVALKIT_TEST_SET"] == "from-ci-secret"   # already set: never overridden
     monkeypatch.delenv("EVALKIT_TEST_KEY")
+
+
+# ── evalkit calibrate ──────────────────────────────────────────────────────
+
+def labelled_csv(tmp_path, n_repeats: int = 1) -> str:
+    """A labels file whose `verdict` column is what the fake judge will answer."""
+    human = (["OK"] * 12 + ["KO"] * 5 + ["KO"] * 2 + ["OK"] * 1) * n_repeats
+    judge = (["ok"] * 12 + ["ko"] * 5 + ["ok"] * 2 + ["ko"] * 1) * n_repeats
+    lines = ["id,input,verdict,human\n"] + [f"m{i:03d},q,{j},{h}\n"
+                                            for i, (h, j) in enumerate(zip(human, judge), start=1)]
+    path = tmp_path / "labels.csv"
+    path.write_text("".join(lines), encoding="utf-8-sig")
+    return str(path)
+
+
+def message(outputs):
+    """Fake evaluator wrapping a judge: reads the answer written in the CSV."""
+    return {"key": "message", "score": outputs["verdict"] == "ok", "comment": "fake reason"}
+
+
+def test_calibrate_reports_kappa_and_refuses_blocking_on_20_labels(project, monkeypatch, tmp_path, capsys):
+    config = project(EVAL_TOML, GOOD)
+    monkeypatch.setattr(cli, "resolve", lambda spec: [message])
+    code = cli.main(["calibrate", "--config", config, "--evaluator", "message",
+                     "--labels", labelled_csv(tmp_path)])
+    out = capsys.readouterr().out
+    assert code == cli.EXIT_PASSED
+    assert "kappa 0.66" in out
+    assert "may NOT block" in out
+    assert "m018" in out                       # disagreements are listed
+
+
+def test_calibrate_allows_blocking_with_enough_labels(project, monkeypatch, tmp_path, capsys):
+    config = project(EVAL_TOML, GOOD)
+    monkeypatch.setattr(cli, "resolve", lambda spec: [message])
+    cli.main(["calibrate", "--config", config, "--evaluator", "message",
+              "--labels", labelled_csv(tmp_path, n_repeats=4)])
+    assert "may block" in capsys.readouterr().out
+
+
+def test_calibrate_unknown_evaluator_exits_with_code_2(project, monkeypatch, tmp_path, capsys):
+    config = project(EVAL_TOML, GOOD)
+    monkeypatch.setattr(cli, "resolve", lambda spec: [message])
+    code = cli.main(["calibrate", "--config", config, "--evaluator", "absent",
+                     "--labels", labelled_csv(tmp_path)])
+    assert code == cli.EXIT_ERROR
+    assert "absent" in capsys.readouterr().err
+
+
+def test_calibrate_unlabelled_file_exits_with_code_2(project, monkeypatch, tmp_path, capsys):
+    config = project(EVAL_TOML, GOOD)
+    monkeypatch.setattr(cli, "resolve", lambda spec: [message])
+    path = tmp_path / "labels.csv"
+    path.write_text("id,input,verdict,human\nm001,q,ok,\n", encoding="utf-8-sig")
+    code = cli.main(["calibrate", "--config", config, "--evaluator", "message", "--labels", str(path)])
+    assert code == cli.EXIT_ERROR
+    assert "m001" in capsys.readouterr().err

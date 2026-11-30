@@ -1,4 +1,4 @@
-"""Command line: `evalkit run` and `evalkit gate`, driven by eval.toml.
+"""Command line: `evalkit run`, `evalkit gate` and `evalkit calibrate`, driven by eval.toml.
 
 Exit codes: 0 passed, 1 blocked by the gate (the agent regressed),
 2 error (the evaluation could not be done: config, baseline, dataset...).
@@ -11,8 +11,10 @@ from pathlib import Path
 from dotenv import load_dotenv
 from langsmith import Client
 
+from eval_kit.calibration import CalibrationError, calibrate, read_labels
 from eval_kit.config import ConfigError, EvalConfig, load_config
 from eval_kit.experiments import RunError, experiment_scores, run_experiment
+from eval_kit.experiments.runner import resolve
 from eval_kit.gate import decide
 
 EXIT_PASSED, EXIT_BLOCKED, EXIT_ERROR = 0, 1, 2
@@ -86,6 +88,39 @@ def cmd_gate(args: argparse.Namespace) -> int:
     return EXIT_PASSED if result.passed else EXIT_BLOCKED
 
 
+def cmd_calibrate(args: argparse.Namespace) -> int:
+    """Run one evaluator on human-labelled items and print its agreement with the human.
+
+    Args:
+        args: Parsed command line (args.config, args.evaluator, args.labels).
+
+    Returns:
+        EXIT_PASSED once the report is printed.
+
+    Raises:
+        RunError: if eval.toml lists no evaluator with that name.
+    """
+    config = _prepare(args.config)
+    evaluators = {e.__name__: e for e in resolve(config.project.evaluators)}
+    if args.evaluator not in evaluators:
+        raise RunError(f"no evaluator named {args.evaluator!r} in {config.project.evaluators}")
+    result = calibrate(evaluators[args.evaluator], read_labels(args.labels))
+
+    print(f"calibration of {args.evaluator} on {result.n} labelled items")
+    print(f"  judge OK / human OK : {result.both_ok}      judge KO / human KO : {result.both_ko}")
+    print(f"  judge OK / human KO : {result.judge_ok_human_ko}       judge KO / human OK : {result.judge_ko_human_ok}")
+    if result.kappa is None:
+        print("kappa undefined: every label is the same, the judge cannot be assessed")
+    else:
+        print(f"kappa {result.kappa:.2f}, 95% CI [{result.low:.2f}; {result.high:.2f}]")
+    verdict = "may block" if result.may_block else "may NOT block"
+    print(f"verdict: {args.evaluator} {verdict} (P4: kappa >= 0.6 and lower bound >= 0.4)")
+    print("disagreements:")
+    for d in result.disagreements:
+        human, judge = ("OK" if d["human"] else "KO"), ("OK" if d["judge"] else "KO")
+        print(f"  {d['id']}  human {human}, judge {judge} : {d['comment']}")
+    return EXIT_PASSED
+
 def build_parser() -> argparse.ArgumentParser:
     """Describe the commands and their options for argparse.
 
@@ -101,6 +136,12 @@ def build_parser() -> argparse.ArgumentParser:
         command = commands.add_parser(name, help=help_text)
         command.add_argument("--config", default="eval.toml", help="path to eval.toml")
         command.set_defaults(func=func)
+
+    calibrate_cmd = commands.add_parser("calibrate", help="measure an LLM judge against human labels")
+    calibrate_cmd.add_argument("--config", default="eval.toml", help="path to eval.toml")
+    calibrate_cmd.add_argument("--evaluator", required=True, help="evaluator name, e.g. message_conforme")
+    calibrate_cmd.add_argument("--labels", required=True, help="CSV with an OK/KO human column")
+    calibrate_cmd.set_defaults(func=cmd_calibrate)
     return parser
 
 
@@ -116,6 +157,6 @@ def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
         return args.func(args)
-    except (ConfigError, RunError) as e:
+    except (ConfigError, RunError, CalibrationError) as e:
         print(f"error: {e}", file=sys.stderr)
         return EXIT_ERROR
