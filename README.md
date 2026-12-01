@@ -189,5 +189,6 @@ OPENAI_API_KEY=... uv run pytest tests/judges/test_adversarial_live.py  # real j
 
 Done (steps 1 to 5 of `docs/DESIGN.md`): config, trajectory engine, experiment runner and
 score reader, gate decision, `evalkit` command line, frozen LLM judges, statistics (pass^k,
-minimum detectable drop, kappa), judge calibration. Next: graph, RAG and chat profiles,
-`evalkit init`, and online evaluation in production.
+minimum detectable drop, kappa), judge calibration. Next: robustness cases (tool failure,
+empty result, repeated request), repeated-call and loop detection, cost and latency in the
+gate report; then graph, RAG and chat profiles, `evalkit init`, and online evaluation.

@@ -261,18 +261,25 @@ tournent en ligne en production. Une seule source de vérité.
 
 ## 10. Plan de construction (chaque étape a un critère « terminé »)
 
-| Étape | Livrable | Terminé quand |
-|---|---|---|
-| 1 | `config` : schéma `eval.toml` validé par pydantic | un toml invalide fait échouer avec un message clair ; tests unitaires |
-| 2 | `runner` + `gate` génériques (migration vers `runs.query`) | refund-agent passe de `gate.py` à `evalkit gate` avec **le même verdict** sur v6 (passe) et s1 (bloque) |
-| 3 | `judges` : juge figé + délimiteurs + test d'adversité | les sorties piégées obtiennent ÉCHEC ; le hash du juge est enregistré dans l'expérience |
-| 4 | `stats` : non-infériorité, effet minimal détectable, kappa | tests sur des données synthétiques aux réponses connues |
-| 5 | `evalkit calibrate` | kappa calculé sur 20 étiquettes de `message_conforme` |
-| 6 | profil **graph** (adaptateur LangGraph) | un graphe de démonstration avec interrupt est évalué ; un nœud interdit est détecté |
-| 7 | profil **rag** | l'ancrage détecte une réponse sabotée (affirmation hors documents) |
-| 8 | profil **chat** | 3 personas simulés ; une fuite de PII sabotée est détectée |
-| 9 | `evalkit init` + skill `/evaluer-projet` | un projet neuf est équipé et a sa CI verte en moins d'une heure |
-| 10 | volet production : mêmes évaluateurs en ligne + alerte | l'agent déployé envoie ses scores ; une baisse provoquée déclenche l'alerte |
+| Étape | Livrable | Terminé quand | État |
+|---|---|---|---|
+| 1 | `config` : schéma `eval.toml` validé par pydantic | un toml invalide fait échouer avec un message clair ; tests unitaires | ✅ |
+| 2 | `runner` + `gate` génériques (migration vers `runs.query`) | refund-agent passe de `gate.py` à `evalkit gate` avec **le même verdict** sur v6 (passe) et s1 (bloque) | ✅ (preuve s1 : PR refund-agent #11 bloquée, code 1, le 2026-12-01) |
+| 3 | `judges` : juge figé + délimiteurs + test d'adversité | les sorties piégées obtiennent ÉCHEC ; le hash du juge est enregistré dans l'expérience | ✅ |
+| 4 | `stats` : non-infériorité, pass^k, effet minimal détectable, kappa | tests sur des données synthétiques aux réponses connues | ✅ |
+| 5 | `evalkit calibrate` | kappa et intervalle calculés sur des étiquettes humaines de `message_conforme` (80, à l'aveugle) | ✅ |
+| 6 | **cas de robustesse** dans le dataset : outil en panne, résultat vide, demande répétée (déjà remboursé) | chaque cas a sa référence vérifiable par code ; une version qui invente un résultat quand l'outil échoue est bloquée | à faire |
+| 7 | **appels répétés et boucles** dans la trajectoire : même outil avec les mêmes arguments, nombre d'étapes anormal | un agent saboté qui rappelle l'outil en boucle est détecté, sans pénaliser les boucles légitimes (plusieurs articles) | à faire |
+| 8 | **coût et latence** dans le rapport de la barrière, avec une marge configurable dans `eval.toml` | un prompt qui double les appels au modèle est signalé, et bloqué si la marge est dépassée | à faire |
+| 9 | profil **graph** (adaptateur LangGraph) | un graphe de démonstration avec interrupt est évalué ; un nœud interdit est détecté | à faire |
+| 10 | profil **rag** | l'ancrage détecte une réponse sabotée (affirmation hors documents) | à faire |
+| 11 | profil **chat** | 3 personas simulés ; une fuite de PII sabotée est détectée | à faire |
+| 12 | `evalkit init` + skill `/evaluer-projet` | un projet neuf est équipé et a sa CI verte en moins d'une heure | à faire |
+| 13 | volet production : mêmes évaluateurs en ligne + alerte | l'agent déployé envoie ses scores ; une baisse provoquée déclenche l'alerte | à faire |
+
+Les étapes 6 à 8 viennent de la comparaison avec la leçon « Agent Evaluation » d'AI Engineering
+Notes (learn.ratishfolio.com, lue le 2026-11-30) : ce sont les trois points qu'eval-kit ne couvrait
+pas encore.
 
 Chaque profil est **validé par sabotage**, comme on l'a fait pour le moteur de trajectoire : une
 version volontairement fautive doit être bloquée, sinon l'évaluateur ne sert à rien.
