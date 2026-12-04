@@ -1,0 +1,29 @@
+# Unit tests of eval-kit on every pull request and every push to main.
+# Free: no API key, no LangSmith call (live judge tests skip without OPENAI_API_KEY).
+name: tests
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions: # read-only token: the workflow never writes to the repository
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  unit-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - name: Install dependencies
+        run: uv sync --frozen
+      - name: Unit tests
+        run: uv run pytest
