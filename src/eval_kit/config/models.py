@@ -154,6 +154,28 @@ class BaselineConfig(Strict):
 
     experiment: str = Field(min_length=1)
 
+class CostsConfig(Strict):
+    """[costs]: how much more a candidate may cost per run than the baseline, in percent.
+
+    A metric left out is still reported, but never blocks. A metric given blocks
+    when the candidate is proven to cost more than baseline x (1 + margin / 100),
+    i.e. when the lower bound of the 95% CI of the ratio is above that.
+
+    Latency depends on the machine and the network: compare it only when the
+    baseline and the candidate ran in the same place (both in CI, for example).
+    Tokens are the stable measure of "the prompt makes more model calls".
+
+    Attributes:
+        tokens: Tolerated increase of tokens per run, e.g. 50 (= +50 %).
+        cost: Tolerated increase of dollars per run.
+        latency: Tolerated increase of seconds per run.
+    """
+
+    tokens: float | None = Field(default=None, ge=0)
+    cost: float | None = Field(default=None, ge=0)
+    latency: float | None = Field(default=None, ge=0)
+
+
 class EvalConfig(Strict):
     """The whole eval.toml: one field per [section], each validated by its own model."""
 
@@ -163,6 +185,7 @@ class EvalConfig(Strict):
     run: RunConfig
     tools: dict[str, ToolAccess] = Field(default_factory=dict)
     rules: RulesConfig
+    costs: CostsConfig | None = None
     baseline: BaselineConfig | None = None
 
     @model_validator(mode="after")

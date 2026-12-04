@@ -13,7 +13,7 @@ from langsmith import Client
 
 from eval_kit.calibration import CalibrationError, calibrate, read_labels
 from eval_kit.config import ConfigError, EvalConfig, load_config
-from eval_kit.experiments import RunError, experiment_scores, run_experiment
+from eval_kit.experiments import RunError, experiment_scores, experiment_usage, run_experiment
 from eval_kit.experiments.runner import resolve
 from eval_kit.gate import decide
 
@@ -75,7 +75,10 @@ def cmd_gate(args: argparse.Namespace) -> int:
     result = decide(config.rules,
                     experiment_scores(config.baseline.experiment),
                     experiment_scores(candidate),
-                    repetitions=config.run.repetitions)
+                    repetitions=config.run.repetitions,
+                    costs=config.costs,
+                    baseline_usage=experiment_usage(config.baseline.experiment),
+                    candidate_usage=experiment_usage(candidate))
 
     for line in result.report:
         print(line)
