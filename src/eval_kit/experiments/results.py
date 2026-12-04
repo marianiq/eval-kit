@@ -2,6 +2,7 @@
 
 import asyncio
 import time
+from concurrent.futures import ThreadPoolExecutor
 from collections import defaultdict
 from collections.abc import Callable, Iterable
 
@@ -118,16 +119,67 @@ def experiment_usage(experiment: str) -> Usage:
     return group_usage(fetch_runs(experiment))
 
 
+def fetch_feedback(run_ids: list[str], workers: int = 8) -> list:
+    """Read every feedback (score) recorded on the given runs, one run per request.
+
+    The feedback itself is the source of truth, read run by run on purpose:
+      - the aggregated FEEDBACK_STATS of runs.query missed 4 of the 7 scores of one
+        run on 2026-12-04, minutes after they were stored;
+      - list_feedback on many runs at once paginates, and scores written in one batch
+        share the same timestamp: one page repeated a score and the next skipped one.
+    One run holds fewer scores than a page, so a per-run request is never paginated.
+
+    Args:
+        run_ids: Ids of the root runs.
+        workers: Requests in parallel.
+
+    Returns:
+        The feedback objects (key, score, run_id).
+    """
+    client = Client()
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        per_run = pool.map(lambda run_id: list(client.list_feedback(run_ids=[run_id])), run_ids)
+    return [f for feedback in per_run for f in feedback]
+
+
+def group_feedback(runs, feedback) -> Scores:
+    """Group feedback scores by evaluator, then by scenario (one score per run).
+
+    Args:
+        runs: Root runs (id, reference_example_id).
+        feedback: Feedback objects (key, score, run_id), see fetch_feedback.
+
+    Returns:
+        {evaluator: {example_id: [score of each run]}}. A feedback without score
+        (evaluator error) is skipped: the score is missing, not 0, and the gate
+        fails closed. Two scores of one evaluator on one run are averaged.
+    """
+    example_of = {str(run.id): str(run.reference_example_id) for run in runs
+                  if run.reference_example_id is not None}
+    per_run = defaultdict(lambda: defaultdict(list))
+    for f in feedback:
+        run_id = str(f.run_id)
+        if f.score is None or run_id not in example_of:
+            continue
+        per_run[f.key][run_id].append(float(f.score))
+    grouped = defaultdict(lambda: defaultdict(list))
+    for key, by_run in per_run.items():
+        for run_id, values in by_run.items():
+            grouped[key][example_of[run_id]].append(sum(values) / len(values))
+    return {key: dict(by_example) for key, by_example in grouped.items()}
+
+
 def experiment_scores(experiment: str) -> Scores:
-    """Read and group the scores of an experiment in one call.
+    """Read and group the scores of an experiment, from the feedback itself.
 
     Args:
         experiment: Name of the LangSmith experiment.
 
     Returns:
-        {evaluator: {example_id: [scores]}}, see group_scores.
+        {evaluator: {example_id: [scores]}}, see group_feedback.
     """
-    return group_scores(fetch_runs(experiment))
+    runs = fetch_runs(experiment)
+    return group_feedback(runs, fetch_feedback([str(run.id) for run in runs]))
 
 
 def incomplete(scores: Scores, evaluators: Iterable[str], scenarios: Iterable[str],
