@@ -276,10 +276,20 @@ tournent en ligne en production. Une seule source de vérité.
 | 11 | profil **chat** | 3 personas simulés ; une fuite de PII sabotée est détectée | ✅ eval-kit #5, `examples/chat_demo` : le faux frère obtient le numéro de Koffi, fuite attrapée par du code |
 | 12 | `evalkit init` + skill `/evaluer-projet` | un projet neuf est équipé et a sa CI verte en moins d'une heure | ✅ eval-kit #7 : config valide et évaluateurs complets pour les 4 profils (testé en CI) ; les secrets de la barrière payante restent à saisir par un humain |
 | 13 | volet production : mêmes évaluateurs en ligne + alerte | l'agent déployé envoie ses scores ; une baisse provoquée déclenche l'alerte | ✅ eval-kit #8, #9 ; refund-agent #18 (`docs/PRODUCTION.md`) : mauvais déploiement s1, `trajectoire_dag` 95 % → 30 %, **alerte, code 1** ; un sabotage faible (s2, −5 points) reste sous la tolérance |
+| 14 | **conversations entières en production** : `evalkit online` note un fil (thread) au lieu d'une trace isolée, avec un délai d'inactivité avant de le juger | un agent saboté qui oublie une contrainte donnée au 1er message (budget) est attrapé au 3e, alors que chaque trace seule paraît correcte | à faire |
+| 15 | **rapport en commentaire de PR** : un seul commentaire, mis à jour à chaque push : verdict, scores, intervalles, coûts, lien de comparaison LangSmith, et la liste des exemples « réussis sur la baseline, ratés sur la PR » avec la raison | une PR sabotée affiche les scénarios cassés et leur raison sans ouvrir les journaux de la CI ; le jeton du workflow reste en lecture sauf la permission d'écrire un commentaire | à faire |
+| 16 | **re-noter une expérience existante** (`evalkit rescore`) quand seul un évaluateur ou le juge change : les sorties de l'agent sont relues, pas régénérées | la baseline d'un nouveau juge est produite sans relancer l'agent (coût de l'agent nul, aucun bruit de l'agent) ; l'empreinte du nouveau juge est enregistrée | à faire |
+| 17 | **politique d'étiquetage** : un fichier de règles écrit avant d'étiqueter, exigé par `evalkit calibrate` et versionné avec les étiquettes ; chaque arbitrage cite la règle appliquée | `evalkit calibrate` refuse un jeu d'étiquettes sans politique ; une dérive entre deux séries (même humain, deux règles) est signalée par une comparaison des séries | à faire |
 
 Les étapes 6 à 8 viennent de la comparaison avec la leçon « Agent Evaluation » d'AI Engineering
 Notes (learn.ratishfolio.com, lue le 2026-11-30) : ce sont les trois points qu'eval-kit ne couvrait
 pas encore.
+
+Les étapes 14 à 17 viennent du cours « Improving Agents With Evals » de LangChain Academy (modules
+0, 1 et 3, lus le 2026-12-04) : thread evaluators en ligne (leçons 3.1-3.2), commentaire de PR
+« pass on main, fail on PR » (1.7), re-noter une expérience existante (1.4-1.5), politique écrite
+avant d'étiqueter (3.3). La 17 répond aussi à la dérive d'étiquetage vécue le 2026-12-04
+(refund-agent #22).
 
 Chaque profil est **validé par sabotage**, comme on l'a fait pour le moteur de trajectoire : une
 version volontairement fautive doit être bloquée, sinon l'évaluateur ne sert à rien.
