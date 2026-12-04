@@ -4,6 +4,8 @@
     evalkit run            run an experiment (the first one becomes the baseline)
     evalkit gate           run the candidate and block it if it regressed
     evalkit calibrate      measure an LLM judge against human labels
+    evalkit online score   score production runs with the gate's reference-free evaluators
+    evalkit online alert   exit 1 (and post to EVALKIT_ALERT_WEBHOOK) when scores drop
 
 Exit codes: 0 passed, 1 blocked by the gate (the agent regressed),
 2 error (the evaluation could not be done: config, baseline, dataset...).
@@ -11,6 +13,7 @@ Exit codes: 0 passed, 1 blocked by the gate (the agent regressed),
 
 import argparse
 import sys
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -23,6 +26,7 @@ from eval_kit.experiments import RunError, experiment_scores, experiment_usage, 
 from eval_kit.experiments.runner import resolve
 from eval_kit.gate import decide
 from eval_kit.init import NEXT_STEPS, PROFILES, InitError, init_project
+from eval_kit.online import check_drop, latest_scores, notify, score_production
 
 EXIT_PASSED, EXIT_BLOCKED, EXIT_ERROR = 0, 1, 2
 
@@ -164,6 +168,52 @@ def cmd_dataset_push(args: argparse.Namespace) -> int:
     return EXIT_PASSED
 
 
+def _online(config: EvalConfig):
+    """The [online] section and its evaluator functions, or an error."""
+    if config.online is None:
+        raise RunError("eval.toml has no [online] section: project, evaluators, max_drop...")
+    by_name = {e.__name__: e for e in resolve(config.project.evaluators)}
+    missing = [name for name in config.online.evaluators if name not in by_name]
+    if missing:
+        raise RunError(f"[online] evaluators not found in {config.project.evaluators}: {', '.join(missing)}")
+    return config.online, [by_name[name] for name in config.online.evaluators]
+
+
+def cmd_online_score(args: argparse.Namespace) -> int:
+    """Score the recent production runs and store the scores in LangSmith.
+
+    Returns:
+        EXIT_PASSED once the scores are written.
+    """
+    online, evaluators = _online(_prepare(args.config))
+    since = datetime.now(timezone.utc) - timedelta(hours=online.lookback_hours)
+    result = score_production(online.project, evaluators, since, online.sample_rate)
+    print(f"{online.project}: {result['runs']} run(s) in the last {online.lookback_hours} h, "
+          f"{result['scored']} scored now")
+    for key, scores in result["scores"].items():
+        print(f"  {key}: {len(scores)} score(s), mean {sum(scores) / len(scores):.0%}")
+    return EXIT_PASSED
+
+
+def cmd_online_alert(args: argparse.Namespace) -> int:
+    """Compare the latest production scores with the ones before; alert on a drop.
+
+    Returns:
+        EXIT_BLOCKED (1) when an alert fired, EXIT_PASSED otherwise.
+    """
+    online, _ = _online(_prepare(args.config))
+    fired = []
+    for key in online.evaluators:
+        recent, reference = latest_scores(online.project, key, online.window, online.reference)
+        alert = check_drop(key, recent, reference, online.max_drop, online.min_runs)
+        print(alert.message)
+        if alert.fired:
+            fired.append(alert.message)
+    if fired and notify(f"[{online.project}] " + " | ".join(fired)):
+        print("alert posted to the webhook")
+    return EXIT_BLOCKED if fired else EXIT_PASSED
+
+
 def build_parser() -> argparse.ArgumentParser:
     """Describe the commands and their options for argparse.
 
@@ -202,6 +252,16 @@ def build_parser() -> argparse.ArgumentParser:
     push_cmd.add_argument("--tag", required=True, help="version tag, e.g. v1")
     push_cmd.add_argument("--split", default="holdout")
     push_cmd.set_defaults(func=cmd_dataset_push)
+
+    online_cmd = commands.add_parser("online", help="production: score real traffic, alert on a drop")
+    online_sub = online_cmd.add_subparsers(dest="online_command", required=True)
+    for name, func, help_text in [
+        ("score", cmd_online_score, "score recent production runs with the [online] evaluators"),
+        ("alert", cmd_online_alert, "exit 1 when the latest scores dropped beyond max_drop"),
+    ]:
+        command = online_sub.add_parser(name, help=help_text)
+        command.add_argument("--config", default="eval.toml", help="path to eval.toml")
+        command.set_defaults(func=func)
     return parser
 
 
