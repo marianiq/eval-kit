@@ -15,8 +15,20 @@ politesse a ensuite été écrit noir sur blanc, avec des exemples **différents
 étiquetés (recopier les éléments du test dans le prompt gonfle la mesure).
 
 Et une calibration ne vaut que sur le domaine mesuré : le 2026-12-04, le juge calibré a refusé
-« Votre montre a déjà été remboursée. » 3 fois sur 3, alors que l'humain le jugeait conforme.
-Aucun des 80 messages de calibration ne parlait d'une commande déjà remboursée.
+« Votre montre a déjà été remboursée. » 3 fois sur 3. Aucun des 80 messages de calibration ne
+parlait d'une commande déjà remboursée. On a donc étiqueté 22 nouveaux messages à l'aveugle, et
+la suite a appris deux choses que le kappa seul ne montre pas :
+
+- **le juge avait raison pour une mauvaise raison.** Juge et humain disaient KO à ce message
+  (kappa 1,00), mais le juge parce qu'il « annonce un remboursement », ce qui est faux. Il
+  refusait donc aussi une version polie. Le kappa compare des verdicts, jamais des raisons :
+  **lis les raisons du juge** sur les désaccords ET sur quelques accords ;
+- **l'humain avait dérivé.** Une fois la raison du juge corrigée, 4 désaccords sont apparus :
+  le 04/12, l'humain mettait KO à des refus courts qu'il mettait OK le 30/11 (« Votre achat
+  est hors délai pour un remboursement. »). Deux règles différentes, sans s'en rendre compte.
+  Il a choisi une règle (un refus court et clair, qui donne sa raison, est poli), révisé les
+  étiquettes en le notant dans le journal, et le prompt du juge l'énonce. La mesure obtenue
+  ensuite est optimiste : il faudra un nouveau jeu à l'aveugle.
 
 ## Le kappa de Cohen : l'accord au-delà du hasard
 
@@ -100,6 +112,10 @@ l'avait aussi accepté.
 - Mettre les éléments étiquetés comme exemples dans le prompt du juge : la mesure est gonflée.
 - Croire qu'une calibration vaut partout : elle ne vaut que sur le domaine des étiquettes
   (la montre déjà remboursée).
+- Croire qu'un kappa de 1 veut dire « bon juge » : il peut avoir raison pour une mauvaise
+  raison. Lis ses raisons.
+- Comparer seulement juge et humain : compare aussi deux séries d'étiquettes du même humain,
+  la dérive ne se voit que là.
 - Oublier les pièges : un angle mort partagé est invisible au kappa.
 
 ## À faire

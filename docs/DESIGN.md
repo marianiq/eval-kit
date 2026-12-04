@@ -292,8 +292,22 @@ version volontairement fautive doit être bloquée, sinon l'évaluateur ne sert 
   arrêtée (code 2, P1) au lieu de décider : c'était le bon comportement. Les scores sont
   désormais lus exécution par exécution (eval-kit #6).
 - **Un juge calibré ne l'est que sur son domaine.** Le juge `message_conforme` (kappa 0,93
-  sur 80 messages) a refusé 3 fois sur 3 « Votre montre a déjà été remboursée. », jugé
-  conforme par l'humain : aucun des 80 messages ne parlait d'un achat déjà remboursé.
+  sur 80 messages) a refusé 3 fois sur 3 « Votre montre a déjà été remboursée. » : aucun des
+  80 messages ne parlait d'un achat déjà remboursé. 22 étiquettes à l'aveugle ont été ajoutées
+  sur ces cas (refund-agent #22).
+- **D'accord sur le verdict n'est pas d'accord sur la raison.** Sur ces 22 messages, le juge et
+  l'humain disaient tous deux KO à ce message (kappa 1,00), mais le juge pour une **mauvaise**
+  raison (« il annonce un remboursement »). Il refusait donc aussi une version polie. Le kappa ne
+  compare que les verdicts : il faut lire les raisons du juge.
+- **Corriger la raison a révélé une dérive des étiquettes.** Le même humain avait mis OK à des
+  refus courts du même genre le 30/11 et KO le 04/12. Aucun juge ne peut suivre deux règles,
+  aucun kappa ne le montre : seule la comparaison des deux jeux l'a révélé. L'humain a choisi
+  une règle (« un refus court et clair, qui donne sa raison, est poli »), les étiquettes ont été
+  révisées et journalisées, et le prompt du juge l'énonce.
+- **Une boucle de l'agent n'est pas une panne.** Une exécution a tourné en rond jusqu'à la limite
+  de récursion de LangGraph : sans sortie, elle laissait un trou, et la barrière s'arrêtait avec
+  le code 2 comme pour une panne. Elle est désormais notée comme un échec de l'agent
+  (refund-agent #23).
 - **Le trafic réel trouve ce que le dataset n'a pas.** En production simulée, « Je voudrais être
   remboursée de mon casque audio » finit en `need_more_info` avec la bonne version v7. Aucun
   évaluateur sans référence ne peut le voir : les échecs de production doivent passer par une
