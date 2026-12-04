@@ -45,9 +45,11 @@ def project(tmp_path, monkeypatch):
     monkeypatch.setattr(cli, "Client", lambda: None)
     monkeypatch.setattr(cli, "run_experiment", lambda config, client: "candidate-exp")
 
-    def setup(toml: str, candidate_scores: dict) -> str:
+    def setup(toml: str, candidate_scores: dict, usage: dict | None = None) -> str:
         scores = {"baseline-exp": GOOD, "candidate-exp": candidate_scores}
+        usage = usage or {"baseline-exp": {}, "candidate-exp": {}}
         monkeypatch.setattr(cli, "experiment_scores", lambda name: scores[name])
+        monkeypatch.setattr(cli, "experiment_usage", lambda name: usage[name])
         path = tmp_path / "eval.toml"
         path.write_text(toml, encoding="utf-8")
         return str(path)
@@ -162,3 +164,23 @@ def test_calibrate_unlabelled_file_exits_with_code_2(project, monkeypatch, tmp_p
     code = cli.main(["calibrate", "--config", config, "--evaluator", "message", "--labels", str(path)])
     assert code == cli.EXIT_ERROR
     assert "m001" in capsys.readouterr().err
+
+
+# --- Costs: [costs] margins on tokens per run (step 8) ------------------------
+
+TOKENS = {"ex1": [1000.0, 1000.0], "ex2": [2000.0, 2000.0]}
+DOUBLED = {"ex1": [2000.0, 2100.0], "ex2": [4000.0, 3900.0]}
+
+
+def test_doubled_tokens_are_reported_without_blocking_when_no_margin(project, capsys):
+    usage = {"baseline-exp": {"tokens": TOKENS}, "candidate-exp": {"tokens": DOUBLED}}
+    config = project(EVAL_TOML + BASELINE, GOOD, usage)
+    assert cli.main(["gate", "--config", config]) == cli.EXIT_PASSED
+    assert "tokens:" in capsys.readouterr().out
+
+
+def test_doubled_tokens_block_beyond_the_costs_margin(project, capsys):
+    usage = {"baseline-exp": {"tokens": TOKENS}, "candidate-exp": {"tokens": DOUBLED}}
+    config = project(EVAL_TOML + "\n[costs]\ntokens = 50\n" + BASELINE, GOOD, usage)
+    assert cli.main(["gate", "--config", config]) == cli.EXIT_BLOCKED
+    assert "proven beyond the +50 % margin" in capsys.readouterr().out

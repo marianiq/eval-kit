@@ -96,3 +96,41 @@ def bootstrap_diff_ci(scores_a: dict, scores_b: dict, n_resamples: int = 10_000,
         diffs.append(_pooled_mean(scores_b, drawn) - _pooled_mean(scores_a, drawn))
     low, high = _interval(diffs, confidence)
     return diff, low, high
+
+
+def bootstrap_ratio_ci(scores_a: dict, scores_b: dict, n_resamples: int = 10_000,
+                       confidence: float = 0.95, seed: int = 0) -> tuple[float, float, float]:
+    """Paired bootstrap of mean(B) / mean(A), resampling whole scenarios.
+
+    Used for costs (tokens, dollars, seconds per run), where a relative change
+    ("+100 %") means more than a difference of points.
+
+    Args:
+        scores_a: {scenario: [values]} of version A (the baseline).
+        scores_b: {scenario: [values]} of version B (the candidate).
+        n_resamples: Number of bootstrap resamples.
+        confidence: Coverage of the interval.
+        seed: Random seed, so the same values always give the same interval.
+
+    Returns:
+        (ratio, low, high): ratio 2.0 means B costs twice as much as A.
+
+    Raises:
+        ValueError: if A and B have no scenario in common, or A's mean is 0.
+    """
+    rng = random.Random(seed)
+    scenarios = [s for s in scores_a if s in scores_b and scores_a[s] and scores_b[s]]
+    if not scenarios:
+        raise ValueError("no scenario in common between the two versions: nothing to compare")
+    base = _pooled_mean(scores_a, scenarios)
+    if base <= 0:
+        raise ValueError("the baseline mean is 0: a ratio is undefined")
+
+    ratios = []
+    for _ in range(n_resamples):
+        drawn = rng.choices(scenarios, k=len(scenarios))
+        denominator = _pooled_mean(scores_a, drawn)
+        if denominator > 0:
+            ratios.append(_pooled_mean(scores_b, drawn) / denominator)
+    low, high = _interval(ratios, confidence)
+    return _pooled_mean(scores_b, scenarios) / base, low, high
