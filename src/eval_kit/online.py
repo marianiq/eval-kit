@@ -31,6 +31,18 @@ def reference_free(evaluator) -> bool:
     return "reference_outputs" not in inspect.signature(evaluator).parameters
 
 
+def run_inputs(run) -> dict:
+    """The inputs of a traced run, as the evaluation target received them.
+
+    A function traced with @traceable whose only parameter is named `inputs` (the
+    shape of an evaluation target) is recorded as {"inputs": {...}}: unwrap it.
+    """
+    inputs = run.inputs or {}
+    if set(inputs) == {"inputs"} and isinstance(inputs["inputs"], dict):
+        return inputs["inputs"]
+    return inputs
+
+
 def call_evaluator(evaluator, inputs: dict, outputs: dict) -> tuple[float, str]:
     """Run one evaluator on one production run, whatever its signature and return type.
 
@@ -70,7 +82,9 @@ def score_production(project: str, evaluators: list, since: datetime, sample_rat
         runs: The runs to score (tests); read from LangSmith when None.
 
     Returns:
-        {"runs": runs seen, "scored": runs scored now, "scores": {key: [scores written]}}.
+        {"runs": runs seen, "scored": runs scored now, "scores": {key: [scores written]},
+        "errors": ["evaluator on run: error"]}. An evaluator that crashes on a run
+        writes no score (a missing score, never a 0, P9) and the others still run.
 
     Raises:
         RunError: if an evaluator needs a reference answer.
@@ -84,19 +98,23 @@ def score_production(project: str, evaluators: list, since: datetime, sample_rat
     rng = random.Random(seed)
     sample = [r for r in sorted(runs, key=lambda r: str(r.id)) if rng.random() < sample_rate]
 
-    written, scored = {}, 0
+    written, scored, errors = {}, 0, []
     for run in sample:
         if getattr(run, "error", None) or not run.outputs:
             continue
         done = {f.key for f in client.list_feedback(run_ids=[run.id])}
         todo = [e for e in evaluators if e.__name__ not in done]
         for evaluator in todo:
-            score, comment = call_evaluator(evaluator, run.inputs or {}, run.outputs)
+            try:
+                score, comment = call_evaluator(evaluator, run_inputs(run), run.outputs)
+            except Exception as e:  # noqa: BLE001 - one broken run must not stop the job
+                errors.append(f"{evaluator.__name__} on {run.id}: {type(e).__name__}: {e}")
+                continue
             client.create_feedback(run.id, evaluator.__name__, score=score, comment=comment,
                                    source_info={"evaluated_by": "eval-kit online"})
             written.setdefault(evaluator.__name__, []).append(score)
         scored += bool(todo)
-    return {"runs": len(runs), "scored": scored, "scores": written}
+    return {"runs": len(runs), "scored": scored, "scores": written, "errors": errors}
 
 
 @dataclass(frozen=True)
