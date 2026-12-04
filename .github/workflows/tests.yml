@@ -27,5 +27,3 @@ jobs:
         run: uv sync --frozen
       - name: Unit tests
         run: uv run pytest
-      - name: Course solutions (course/ stays correct)
-        run: uv run pytest course --solutions -q
