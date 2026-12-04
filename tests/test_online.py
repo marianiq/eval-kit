@@ -7,7 +7,8 @@ import pytest
 
 from eval_kit.config import OnlineConfig
 from eval_kit.experiments.errors import RunError
-from eval_kit.online import call_evaluator, check_drop, notify, reference_free, score_production, split_latest
+from eval_kit.online import (call_evaluator, check_drop, notify, reference_free, run_inputs,
+                             score_production, split_latest)
 
 
 def polite(outputs):
@@ -110,3 +111,19 @@ def test_online_config_defaults_and_limits():
         OnlineConfig(project="prod", evaluators=[])
     with pytest.raises(ValueError):
         OnlineConfig(project="prod", evaluators=["polite"], sample_rate=0)
+
+
+def test_inputs_of_a_traced_target_are_unwrapped():
+    assert run_inputs(NS(inputs={"inputs": {"input": "awa"}})) == {"input": "awa"}
+    assert run_inputs(NS(inputs={"input": "awa"})) == {"input": "awa"}
+    assert run_inputs(NS(inputs=None)) == {}
+
+
+def test_a_crashing_evaluator_writes_no_score_and_the_others_still_run():
+    def broken(inputs, outputs):
+        return inputs["missing"]
+
+    client = FakeClient()
+    result = score_production("p", [broken, polite], datetime.now(), client=client, runs=[run("r1")])
+    assert client.created == [("r1", "polite", 1.0)]
+    assert len(result["errors"]) == 1 and "broken" in result["errors"][0]

@@ -192,7 +192,9 @@ def cmd_online_score(args: argparse.Namespace) -> int:
           f"{result['scored']} scored now")
     for key, scores in result["scores"].items():
         print(f"  {key}: {len(scores)} score(s), mean {sum(scores) / len(scores):.0%}")
-    return EXIT_PASSED
+    for error in result["errors"]:
+        print(f"  error (no score written): {error}")
+    return EXIT_ERROR if result["errors"] else EXIT_PASSED
 
 
 def cmd_online_alert(args: argparse.Namespace) -> int:
