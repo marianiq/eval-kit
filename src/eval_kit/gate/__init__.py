@@ -2,6 +2,7 @@
 
 from eval_kit.gate.decision import (
     GateResult,
+    check_costs,
     check_primary,
     check_safety,
     consistency_report,
@@ -9,5 +10,5 @@ from eval_kit.gate.decision import (
     power_report,
 )
 
-__all__ = ["GateResult", "check_primary", "check_safety", "consistency_report", "decide",
+__all__ = ["GateResult", "check_costs", "check_primary", "check_safety", "consistency_report", "decide",
            "power_report"]

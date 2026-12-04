@@ -7,14 +7,17 @@ The three categories of [rules] get three different treatments (principle P2):
   - secondary: compared like primary metrics, but reported only, never blocking.
 Every rule also gets a pass^k line (consistency across repetitions), and the
 report ends with the gate's power for this dataset size; both are report only.
+Costs (tokens, dollars, seconds per run) are reported as a ratio to the baseline,
+and block only when [costs] gives a margin and the increase is proven beyond it.
 """
 
 from dataclasses import dataclass
 
-from eval_kit.config import RulesConfig
-from eval_kit.experiments.results import Scores
+from eval_kit.config import CostsConfig, RulesConfig
+from eval_kit.experiments.results import Scores, Usage
 from eval_kit.stats import (
     bootstrap_diff_ci,
+    bootstrap_ratio_ci,
     consistency,
     detectable_drop,
     scenarios_needed,
@@ -184,6 +187,60 @@ def power_report(n_scenarios: int) -> str:
     return (f"power: {n_scenarios} scenarios, a drop is proven only from {m} broken "
             f"scenarios ({points:.0f} points); {scenarios_needed(TARGET_DROP)} scenarios would prove a 10-point drop")
 
+USAGE_UNITS = {"tokens": "tokens", "cost": "USD", "latency": "s"}
+
+
+def _amount(metric: str, value: float) -> str:
+    """Format a usage value for the report: 4210 tokens, 0.00042 USD, 3.1 s."""
+    if metric == "tokens":
+        return f"{value:,.0f} tokens".replace(",", " ")
+    if metric == "cost":
+        return f"{value:.5f} USD"
+    return f"{value:.1f} s"
+
+
+def check_costs(baseline: Usage, candidate: Usage,
+                costs: CostsConfig | None) -> tuple[list[str], list[str]]:
+    """Compare tokens, cost and latency per run with the baseline (ratio, paired bootstrap).
+
+    Every metric present on both sides gets a report line. A metric with a margin
+    in [costs] blocks when the lower bound of the 95% CI of candidate/baseline is
+    above 1 + margin/100: the increase is then proven to exceed the tolerance.
+    A metric with a margin but no data on one side blocks too (fail closed, P1).
+
+    Args:
+        baseline: Usage of the reference experiment, see group_usage.
+        candidate: Usage of the experiment under review.
+        costs: The [costs] section of eval.toml, or None (report only).
+
+    Returns:
+        (problems, report).
+    """
+    margins = costs.model_dump() if costs is not None else {}
+    problems, report = [], []
+    for metric in USAGE_UNITS:
+        margin = margins.get(metric)
+        base, cand = baseline.get(metric, {}), candidate.get(metric, {})
+        try:
+            ratio, low, high = bootstrap_ratio_ci(base, cand)
+        except ValueError as e:
+            if margin is not None:
+                problems.append(f"{metric}: cannot compare with the baseline ({e}), "
+                                "the cost rule cannot be verified")
+            continue
+        common = [s for s in base if s in cand]
+        mean_base = sum(v for s in common for v in base[s]) / sum(len(base[s]) for s in common)
+        mean_cand = sum(v for s in common for v in cand[s]) / sum(len(cand[s]) for s in common)
+        rule = f"margin +{margin:g} %" if margin is not None else "report only"
+        report.append(f"{metric}: {_amount(metric, mean_base)} -> {_amount(metric, mean_cand)} per run "
+                      f"({(ratio - 1) * 100:+.0f} %, 95% CI [{(low - 1) * 100:+.0f} %; "
+                      f"{(high - 1) * 100:+.0f} %]), {rule}")
+        if margin is not None and low > 1 + margin / 100:
+            problems.append(f"{metric}: {(ratio - 1) * 100:+.0f} % per run, proven beyond the "
+                            f"+{margin:g} % margin of [costs]")
+    return problems, report
+
+
 @dataclass(frozen=True)
 class GateResult:
     """The verdict of the gate.
@@ -200,8 +257,9 @@ class GateResult:
 
 
 def decide(rules: RulesConfig, baseline: Scores, candidate: Scores,
-           repetitions: int | None = None) -> GateResult:
-    """Apply every rule of eval.toml: safety, then primary, then secondary and pass^k (report only).
+           repetitions: int | None = None, costs: CostsConfig | None = None,
+           baseline_usage: Usage | None = None, candidate_usage: Usage | None = None) -> GateResult:
+    """Apply every rule of eval.toml: safety, primary, costs, then secondary and pass^k (report only).
 
     Args:
         rules: The [rules] section of eval.toml.
@@ -209,6 +267,10 @@ def decide(rules: RulesConfig, baseline: Scores, candidate: Scores,
         candidate: Scores of the experiment under review.
         repetitions: Expected scores per scenario ([run] repetitions); None skips
             the count. The CLI always passes it.
+        costs: The [costs] section of eval.toml; None means costs never block.
+        baseline_usage: Tokens, cost and latency of the baseline (see group_usage);
+            None skips the cost comparison.
+        candidate_usage: Same for the candidate.
 
     Returns:
         The verdict, the blocking problems and the full report.
@@ -216,6 +278,12 @@ def decide(rules: RulesConfig, baseline: Scores, candidate: Scores,
     problems = check_safety(candidate, rules.safety, repetitions)
     primary_problems, report = check_primary(baseline, candidate, rules.primary, repetitions)
     problems += primary_problems
+    if baseline_usage is not None and candidate_usage is not None:
+        cost_problems, cost_report = check_costs(baseline_usage, candidate_usage, costs)
+        problems += cost_problems
+        report += cost_report
+    elif costs is not None:
+        problems.append("costs: [costs] is set but no usage was measured, the rule cannot be verified")
 
     # Secondary metrics: same comparison, but a margin of 100 points can never be
     # exceeded, and any problem (e.g. no score) is only reported.

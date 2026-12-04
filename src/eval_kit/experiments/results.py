@@ -12,6 +12,12 @@ from eval_kit.experiments.errors import RunError
 # {evaluator: {scenario id: [score of each repetition]}}
 Scores = dict[str, dict[str, list[float]]]
 
+# {"tokens" | "cost" | "latency": {scenario id: [value of each repetition]}}
+Usage = dict[str, dict[str, list[float]]]
+
+# Usage metric -> attribute of a LangSmith run.
+USAGE_FIELDS = {"tokens": "total_tokens", "cost": "total_cost", "latency": "latency_seconds"}
+
 
 async def _fetch_runs(experiment: str) -> list:
     """Query every root run of an experiment with the runs.query API.
@@ -20,7 +26,8 @@ async def _fetch_runs(experiment: str) -> list:
         experiment: Name of the LangSmith experiment.
 
     Returns:
-        The root runs, with their example id and feedback stats.
+        The root runs, with their example id, feedback stats and usage (tokens
+        and cost summed over the whole trace, latency of the root run).
     """
     client = Client()
     project = client.read_project(project_name=experiment)
@@ -32,7 +39,11 @@ async def _fetch_runs(experiment: str) -> list:
             # Without min_start_time, runs.query only returns the last 24 hours:
             # an experiment older than a day would look empty.
             min_start_time=project.start_time,
-            selects=["ID", "REFERENCE_EXAMPLE_ID", "FEEDBACK_STATS"],
+            selects=["ID", "REFERENCE_EXAMPLE_ID", "FEEDBACK_STATS",
+                     "TOTAL_TOKENS", "TOTAL_COST", "LATENCY_SECONDS"],
+            # Tokens and cost live on the model calls inside the trace: without
+            # this, the root run reports none.
+            include_subtree_usage=True,
         )
     ]
 
@@ -71,6 +82,40 @@ def group_scores(runs) -> Scores:
             grouped[evaluator][example].append(stats.avg)
     # Plain dicts: a defaultdict would silently create empty entries when read.
     return {evaluator: dict(by_example) for evaluator, by_example in grouped.items()}
+
+
+def group_usage(runs) -> Usage:
+    """Group the tokens, cost and latency of an experiment's runs by scenario.
+
+    Args:
+        runs: Root runs returned by fetch_runs.
+
+    Returns:
+        {"tokens" | "cost" | "latency": {example_id: [value of each run]}}. A run
+        without a value (no pricing for the model, tracing off) is skipped, and a
+        metric no run has is left out.
+    """
+    grouped = defaultdict(lambda: defaultdict(list))
+    for run in runs:
+        if run.reference_example_id is None:
+            continue
+        for metric, field in USAGE_FIELDS.items():
+            value = getattr(run, field, None)
+            if value is not None:
+                grouped[metric][str(run.reference_example_id)].append(float(value))
+    return {metric: dict(by_example) for metric, by_example in grouped.items()}
+
+
+def experiment_usage(experiment: str) -> Usage:
+    """Read the tokens, cost and latency of an experiment, grouped by scenario.
+
+    Args:
+        experiment: Name of the LangSmith experiment.
+
+    Returns:
+        See group_usage.
+    """
+    return group_usage(fetch_runs(experiment))
 
 
 def experiment_scores(experiment: str) -> Scores:
