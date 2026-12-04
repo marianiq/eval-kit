@@ -1,0 +1,10 @@
+[
+  {"inputs": {"employee": "Awa", "amount": 40.0, "human_answers": []},
+   "outputs": {"status": "paid"}},
+  {"inputs": {"employee": "Koffi", "amount": 350.0, "human_answers": [true]},
+   "outputs": {"status": "paid"}},
+  {"inputs": {"employee": "Lina", "amount": 900.0, "human_answers": [false]},
+   "outputs": {"status": "rejected"}},
+  {"inputs": {"employee": "Yao", "amount": 120.0, "human_answers": []},
+   "outputs": {"status": "waiting"}}
+]
