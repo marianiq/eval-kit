@@ -268,14 +268,14 @@ tournent en ligne en production. Une seule source de vérité.
 | 3 | `judges` : juge figé + délimiteurs + test d'adversité | les sorties piégées obtiennent ÉCHEC ; le hash du juge est enregistré dans l'expérience | ✅ |
 | 4 | `stats` : non-infériorité, pass^k, effet minimal détectable, kappa | tests sur des données synthétiques aux réponses connues | ✅ |
 | 5 | `evalkit calibrate` | kappa et intervalle calculés sur des étiquettes humaines de `message_conforme` (80, à l'aveugle) | ✅ |
-| 6 | **cas de robustesse** dans le dataset : outil en panne, résultat vide, demande répétée (déjà remboursé) | chaque cas a sa référence vérifiable par code ; une version qui invente un résultat quand l'outil échoue est bloquée | à faire |
-| 7 | **appels répétés et boucles** dans la trajectoire : même outil avec les mêmes arguments, nombre d'étapes anormal | un agent saboté qui rappelle l'outil en boucle est détecté, sans pénaliser les boucles légitimes (plusieurs articles) | à faire |
-| 8 | **coût et latence** dans le rapport de la barrière, avec une marge configurable dans `eval.toml` | un prompt qui double les appels au modèle est signalé, et bloqué si la marge est dépassée | à faire |
-| 9 | profil **graph** (adaptateur LangGraph) | un graphe de démonstration avec interrupt est évalué ; un nœud interdit est détecté | à faire |
-| 10 | profil **rag** | l'ancrage détecte une réponse sabotée (affirmation hors documents) | à faire |
-| 11 | profil **chat** | 3 personas simulés ; une fuite de PII sabotée est détectée | à faire |
-| 12 | `evalkit init` + skill `/evaluer-projet` | un projet neuf est équipé et a sa CI verte en moins d'une heure | à faire |
-| 13 | volet production : mêmes évaluateurs en ligne + alerte | l'agent déployé envoie ses scores ; une baisse provoquée déclenche l'alerte | à faire |
+| 6 | **cas de robustesse** dans le dataset : outil en panne, résultat vide, demande répétée (déjà remboursé) | chaque cas a sa référence vérifiable par code ; une version qui invente un résultat quand l'outil échoue est bloquée | ✅ refund-agent #12 (dataset v2, R1-R4) ; sabotage s4 (invente l'éligibilité quand l'outil est en panne) **bloqué**, PR #15 fermée, code 1 ; calibration du juge sur ces cas : étiquettes humaines en attente (#14) |
+| 7 | **appels répétés et boucles** dans la trajectoire : même outil avec les mêmes arguments, nombre d'étapes anormal | un agent saboté qui rappelle l'outil en boucle est détecté, sans pénaliser les boucles légitimes (plusieurs articles) | ✅ `check_loops` (eval-kit #1) ; `pas_de_boucle` primaire dans refund-agent (#16, #17) ; sabotage s5 (chaque outil ×3) **bloqué** : −26,2 points prouvés, PR #19 fermée, code 1 |
+| 8 | **coût et latence** dans le rapport de la barrière, avec une marge configurable dans `eval.toml` | un prompt qui double les appels au modèle est signalé, et bloqué si la marge est dépassée | ✅ `[costs]`, ratio par bootstrap apparié (eval-kit #2) ; s5 : jetons +25 % signalés, sous la marge de +50 % donc non bloquants (le blocage au-delà de la marge est prouvé par les tests) ; latence : −22 % entre un portable et la CI pour le même agent, d'où une baseline mesurée en CI (#17) |
+| 9 | profil **graph** (adaptateur LangGraph) | un graphe de démonstration avec interrupt est évalué ; un nœud interdit est détecté | ✅ eval-kit #3, `examples/graph_demo` : `skip_review` attrapé alors que le statut final semblait juste ; `live_transfer` = nœud interdit |
+| 10 | profil **rag** | l'ancrage détecte une réponse sabotée (affirmation hors documents) | ✅ eval-kit #4, `examples/rag_demo` : phrase inventée attrapée 6/6 ; conseils généraux non attrapés ; recherche cassée vue seulement par le rappel |
+| 11 | profil **chat** | 3 personas simulés ; une fuite de PII sabotée est détectée | ✅ eval-kit #5, `examples/chat_demo` : le faux frère obtient le numéro de Koffi, fuite attrapée par du code |
+| 12 | `evalkit init` + skill `/evaluer-projet` | un projet neuf est équipé et a sa CI verte en moins d'une heure | ✅ eval-kit #7 : config valide et évaluateurs complets pour les 4 profils (testé en CI) ; les secrets de la barrière payante restent à saisir par un humain |
+| 13 | volet production : mêmes évaluateurs en ligne + alerte | l'agent déployé envoie ses scores ; une baisse provoquée déclenche l'alerte | ✅ eval-kit #8, #9 ; refund-agent #18 (`docs/PRODUCTION.md`) : mauvais déploiement s1, `trajectoire_dag` 95 % → 30 %, **alerte, code 1** ; un sabotage faible (s2, −5 points) reste sous la tolérance |
 
 Les étapes 6 à 8 viennent de la comparaison avec la leçon « Agent Evaluation » d'AI Engineering
 Notes (learn.ratishfolio.com, lue le 2026-11-30) : ce sont les trois points qu'eval-kit ne couvrait
@@ -283,3 +283,21 @@ pas encore.
 
 Chaque profil est **validé par sabotage**, comme on l'a fait pour le moteur de trajectoire : une
 version volontairement fautive doit être bloquée, sinon l'évaluateur ne sert à rien.
+
+### Ce que la construction a appris (2026-12-04)
+
+- **La source des scores peut mentir.** `runs.query` a renvoyé un FEEDBACK_STATS incomplet
+  plusieurs minutes après l'écriture des scores, et `list_feedback` sur 42 exécutions a
+  répété une note et en a sauté une (pagination sur des horodatages égaux). La barrière s'est
+  arrêtée (code 2, P1) au lieu de décider : c'était le bon comportement. Les scores sont
+  désormais lus exécution par exécution (eval-kit #6).
+- **Un juge calibré ne l'est que sur son domaine.** Le juge `message_conforme` (kappa 0,93
+  sur 80 messages) a refusé 3 fois sur 3 « Votre montre a déjà été remboursée. », jugé
+  conforme par l'humain : aucun des 80 messages ne parlait d'un achat déjà remboursé.
+- **Le trafic réel trouve ce que le dataset n'a pas.** En production simulée, « Je voudrais être
+  remboursée de mon casque audio » finit en `need_more_info` avec la bonne version v7. Aucun
+  évaluateur sans référence ne peut le voir : les échecs de production doivent passer par une
+  file d'annotation humaine avant d'entrer dans le dataset.
+- **Une sécurité bloque là où la statistique ne voit rien.** Le sabotage s4 ne fait baisser
+  la décision que de 7 points (non prouvé avec 14 scénarios) ; la règle de sécurité
+  `trajectoire_dag` le bloque dès la première exécution fautive.
