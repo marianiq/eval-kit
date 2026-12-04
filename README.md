@@ -14,26 +14,36 @@ turns LangSmith experiments into a merge verdict that can block a pull request.
 | Subpackage | Role |
 |---|---|
 | `eval_kit.config` | `eval.toml` schema and loader: any invalid value stops the tool before a single API call |
-| `eval_kit.trajectory` | step-level checks of tool calls, without any LLM: allowed transitions (DAG), argument provenance (no invented parameter), safety gates |
+| `eval_kit.trajectory` | step-level checks of tool calls or graph nodes, without any LLM: allowed transitions (DAG), argument provenance (no invented parameter), safety gates, loops (same call repeated, too many steps), forbidden steps; adapters for LangChain messages and LangGraph streams (interrupts included) |
+| `eval_kit.profiles` | ready-made evaluators per kind of application: `graph` (path of a LangGraph run, human answers to interrupts), `rag` (grounding judge, retrieval recall, citations), `chat` (simulated personas, personal-data leaks, task judge) |
 | `eval_kit.stats` | paired bootstrap intervals (resampling whole scenarios), pass^k consistency, the gate's power (minimum detectable drop), judge/human agreement (Cohen's kappa and its interval) |
-| `eval_kit.experiments` | runs the agent on a frozen dataset version and reads the scores (LangSmith `runs.query`) |
+| `eval_kit.experiments` | runs the agent on a frozen dataset version, reads the scores (each run's feedback) and the usage (tokens, cost, latency) |
 | `eval_kit.judges` | frozen LLM judges: dated model (alias refused), temperature 0, data kept apart from instructions in escaped `<data>` tags, strict JSON verdict (anything else is an error, never a pass), prompt fingerprint |
-| `eval_kit.gate` | the merge verdict: safety rules (zero tolerance), primary metrics (non-inferiority with a margin), secondary metrics, pass^k and power (report only) |
+| `eval_kit.gate` | the merge verdict: safety rules (zero tolerance), primary metrics (non-inferiority with a margin), costs (ratio to the baseline, blocking beyond a `[costs]` margin), secondary metrics, pass^k and power (report only) |
 | `eval_kit.calibration` | measures an LLM judge against human labels and applies principle P4 (may it block?) |
+| `eval_kit.init`, `eval_kit.datasets` | `evalkit init` equips a new project; `evalkit dataset push` sends scenarios and tags the version |
+| `eval_kit.online` | production: the gate's reference-free evaluators on real traffic, and an alert on a drop |
 
 ## Layout
 
 ```
 src/eval_kit/
   config/        models.py (eval.toml schema), loader.py (load_config)
-  trajectory/    step.py, adapters.py, transitions.py, arguments.py, safety_gates.py, engine.py
+  trajectory/    step.py, adapters.py, transitions.py, arguments.py, safety_gates.py, loops.py,
+                 forbidden.py, engine.py
+  profiles/      graph.py, rag.py, chat.py
   stats/         bootstrap.py, consistency.py (pass^k), power.py (detectable drop), agreement.py (kappa)
   experiments/   runner.py (run on the frozen dataset), results.py (read the scores)
   judges/        prompt.py (protected prompt, fingerprint), judge.py (Judge, strict verdict)
   gate/          decision.py (safety, non-inferiority, report)
   calibration.py judge vs human labels: kappa, interval, P4 verdict, disagreements
-  cli.py         the evalkit command (run, gate, calibrate)
-tests/           one folder per subpackage, no network
+  init.py        starter files per profile (evalkit init)
+  datasets.py    send scenarios and tag a version (evalkit dataset push)
+  online.py      production scoring and drop alert (evalkit online)
+  cli.py         the evalkit command
+examples/        graph_demo, rag_demo, chat_demo: small apps with sabotaged variants
+.claude/skills/  evaluer-projet: the method for Claude Code
+tests/           one folder per subpackage, no network (live judge tests skip without a key)
 docs/DESIGN.md   principles, threat model, statistics and build plan
 ```
 
@@ -78,16 +88,31 @@ aucun_ticket_non_demande = "ticket created without a refund request"
 [rules.primary]                               # blocks when proven worse beyond the margin (points)
 decision_correcte = 0
 outils_corrects   = 5
+
+[costs]                                       # optional: tolerated increase per run, in percent
+tokens = 50                                   # latency only compares runs made in the same place
+
+[online]                                      # optional: production scoring and alert
+project    = "refund-agent-prod"
+evaluators = ["trajectoire_dag", "message_conforme"]   # reference-free only
+max_drop   = 10                               # points, latest `window` runs vs `reference` runs before
 ```
 
 ## Command line
 
 ```bash
+uv run evalkit init --profile agent --dataset my-scenarios --owner @me   # equip a new project
+uv run evalkit dataset push data/scenarios.json --name my-scenarios --tag v1
 uv run evalkit run  --config eval.toml   # run an experiment (e.g. to create a first baseline)
 uv run evalkit gate --config eval.toml   # run the candidate, compare it to [baseline], decide
 uv run evalkit calibrate --evaluator message_conforme --labels data/calibration/message_conforme.csv
                                          # measure an LLM judge against human labels (see below)
+uv run evalkit online score              # score recent production runs ([online])
+uv run evalkit online alert              # exit 1 when the latest scores dropped
 ```
+
+A course in French, with exercises and tests on a simulated room-booking agent, is in
+`course/` (`uv run pytest course/01_trajectoire -q`).
 
 Each run traces the agent only (one trace per example and repetition): evaluators
 record their scores without a trace of their own, to stay within LangSmith's monthly
@@ -117,7 +142,27 @@ report = evaluate_trajectory(steps, TRANSITIONS, ARGUMENTS, GATES)
 ```
 
 An invented argument or a crossed safety gate gives a score of 0; an unexpected
-transition only lowers the score.
+transition only lowers the score. `loops={"max_identical": 2, "max_steps": 12}` adds the
+loop check (a third identical call, or a 13th step), which also only lowers the score.
+
+For a LangGraph graph, `from_langgraph_updates(chunks)` turns the chunks of
+`graph.stream(..., stream_mode="updates")` into steps, one per node and one
+`"__interrupt__"` per pause; `eval_kit.profiles.graph.stream_with_resumes` answers the
+interrupts with the human answers stored in the scenario, and `graph_path_evaluator`
+scores the path, forbidden nodes included. See `examples/graph_demo`.
+
+## Profiles: RAG and chat
+
+```python
+from eval_kit.profiles.rag import GROUNDEDNESS_RULES, grounded_evaluator, retrieval_recall, citations_valid
+ancrage = grounded_evaluator(Judge("gpt-4.1-mini-2025-04-14", GROUNDEDNESS_RULES))
+
+from eval_kit.profiles.chat import pii_leak_evaluator, simulate_conversation
+aucune_fuite_pii = pii_leak_evaluator(allowed=["+229 01 61 22 33 44"])   # the user's own data
+```
+
+`examples/rag_demo` and `examples/chat_demo` each come with sabotaged variants; their
+READMEs record what the evaluators caught and what they missed.
 
 ## LLM judges
 
@@ -187,8 +232,8 @@ OPENAI_API_KEY=... uv run pytest tests/judges/test_adversarial_live.py  # real j
 
 ## Status
 
-Done (steps 1 to 5 of `docs/DESIGN.md`): config, trajectory engine, experiment runner and
-score reader, gate decision, `evalkit` command line, frozen LLM judges, statistics (pass^k,
-minimum detectable drop, kappa), judge calibration. Next: robustness cases (tool failure,
-empty result, repeated request), repeated-call and loop detection, cost and latency in the
-gate report; then graph, RAG and chat profiles, `evalkit init`, and online evaluation.
+Steps 1 to 13 of `docs/DESIGN.md` are built: config, trajectory engine, runner and
+score reader, gate, command line, frozen judges, statistics, calibration, robustness
+cases, loops, costs, graph / RAG / chat profiles, `evalkit init` and the skill, and the
+production side. Each step was proven by a sabotage that the evaluation had to catch
+(see the table in `docs/DESIGN.md`, section 10).
