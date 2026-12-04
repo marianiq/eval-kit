@@ -1,0 +1,8 @@
+[
+  {"inputs": {"question": "Quels sont les horaires de la médiathèque ?"}, "outputs": {"expected_doc_ids": ["horaires"]}},
+  {"inputs": {"question": "Combien coûte la carte pour un adulte ?"}, "outputs": {"expected_doc_ids": ["inscription"]}},
+  {"inputs": {"question": "Combien de livres puis-je emprunter et pour combien de temps ?"}, "outputs": {"expected_doc_ids": ["prets"]}},
+  {"inputs": {"question": "Que se passe-t-il si je rends un livre en retard ?"}, "outputs": {"expected_doc_ids": ["retards"]}},
+  {"inputs": {"question": "Y a-t-il une activité pour les enfants le mercredi ?"}, "outputs": {"expected_doc_ids": ["enfants"]}},
+  {"inputs": {"question": "Est-ce que la médiathèque prête des ordinateurs portables ?"}, "outputs": {"expected_doc_ids": []}}
+]

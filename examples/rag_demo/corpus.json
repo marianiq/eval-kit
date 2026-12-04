@@ -1,0 +1,8 @@
+[
+  {"id": "horaires", "text": "La médiathèque Les Palmiers est ouverte du mardi au samedi, de 9 h à 18 h. Elle est fermée le dimanche, le lundi et les jours fériés."},
+  {"id": "inscription", "text": "L'inscription est gratuite pour les moins de 18 ans. Pour les adultes, la carte annuelle coûte 5 000 FCFA. Il faut présenter une pièce d'identité et un justificatif de domicile."},
+  {"id": "prets", "text": "Chaque lecteur peut emprunter jusqu'à 4 livres et 2 DVD pour 3 semaines. Un prêt peut être prolongé une fois, en ligne ou à l'accueil, si personne ne l'a réservé."},
+  {"id": "retards", "text": "En cas de retard, la carte est suspendue autant de jours que le retard. Il n'y a pas d'amende. Un document perdu doit être remplacé ou remboursé à son prix d'achat."},
+  {"id": "wifi", "text": "Le wifi est gratuit pour les lecteurs inscrits. Le code est donné à l'accueil et change chaque mois."},
+  {"id": "enfants", "text": "L'heure du conte a lieu chaque mercredi à 15 h pour les enfants de 4 à 8 ans. L'entrée est libre, sans réservation."}
+]
