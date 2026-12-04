@@ -111,6 +111,9 @@ uv run evalkit online score              # score recent production runs ([online
 uv run evalkit online alert              # exit 1 when the latest scores dropped
 ```
 
+A course in French, with exercises and tests on a simulated room-booking agent, is in
+`course/` (`uv run pytest course/01_trajectoire -q`).
+
 Each run traces the agent only (one trace per example and repetition): evaluators
 record their scores without a trace of their own, to stay within LangSmith's monthly
 trace quota. If the quota is exceeded anyway, LangSmith drops runs, the scores stay
