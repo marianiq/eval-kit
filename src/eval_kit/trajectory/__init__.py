@@ -12,9 +12,10 @@ Typical use:
     report = evaluate_trajectory(steps, TRANSITIONS, ARGUMENTS, GATES)
 """
 
-from eval_kit.trajectory.adapters import from_langchain_messages
+from eval_kit.trajectory.adapters import INTERRUPT, from_langchain_messages, from_langgraph_updates
 from eval_kit.trajectory.arguments import check_arguments, field_values
 from eval_kit.trajectory.engine import evaluate_trajectory
+from eval_kit.trajectory.forbidden import check_forbidden
 from eval_kit.trajectory.loops import call_signature, check_loops
 from eval_kit.trajectory.safety_gates import check_gates
 from eval_kit.trajectory.step import Step
@@ -22,14 +23,17 @@ from eval_kit.trajectory.transitions import END, START, check_transitions
 
 __all__ = [
     "END",
+    "INTERRUPT",
     "START",
     "Step",
     "call_signature",
     "check_arguments",
+    "check_forbidden",
     "check_gates",
     "check_loops",
     "check_transitions",
     "evaluate_trajectory",
     "field_values",
     "from_langchain_messages",
+    "from_langgraph_updates",
 ]

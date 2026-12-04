@@ -4,6 +4,9 @@ import json
 
 from eval_kit.trajectory.step import Step
 
+# Name given to the step where a LangGraph graph paused for a human (interrupt()).
+INTERRUPT = "__interrupt__"
+
 
 def _parse_result(content):
     """Decode a tool result sent as JSON text.
@@ -55,4 +58,33 @@ def from_langchain_messages(messages) -> list[Step]:
                     result=results.get(call["id"]),
                 )
             )
+    return steps
+
+
+def from_langgraph_updates(chunks) -> list[Step]:
+    """Rebuild the path of a LangGraph graph from its streamed updates.
+
+    Run the graph with `graph.stream(..., stream_mode="updates")`: each chunk is
+    {node name: what the node wrote}, or {"__interrupt__": (Interrupt, ...)} when
+    the graph paused for a human. Give the chunks of every stream call of the
+    thread in order (the first run, then each resume): the path continues.
+
+    LangGraph is not imported: an interrupt is read through its `value` attribute.
+
+    Args:
+        chunks: The chunks of one or several stream calls, in order.
+
+    Returns:
+        One Step per executed node (tool = node name, arguments = {}, result =
+        the node's update) and one Step "__interrupt__" per pause (result = the
+        values shown to the human).
+    """
+    steps = []
+    for chunk in chunks:
+        for node, update in chunk.items():
+            if node == INTERRUPT:
+                values = [getattr(i, "value", i) for i in (update or ())]
+                steps.append(Step(tool=INTERRUPT, arguments={}, result=values))
+            else:
+                steps.append(Step(tool=node, arguments={}, result=update))
     return steps
