@@ -176,6 +176,30 @@ class CostsConfig(Strict):
     latency: float | None = Field(default=None, ge=0)
 
 
+class OnlineConfig(Strict):
+    """[online]: score production traffic with the gate's own evaluators, alert on a drop.
+
+    Attributes:
+        project: LangSmith tracing project of the production application.
+        evaluators: Reference-free evaluators to run on production runs.
+        sample_rate: Share of the runs scored (the judge costs money).
+        lookback_hours: How far back `evalkit online score` looks for unscored runs.
+        window: Latest scored runs compared...
+        reference: ...with this many scored runs before them.
+        max_drop: Drop of the mean score, in points, that raises the alert.
+        min_runs: Fewest runs on each side to decide (below: no alert, too noisy).
+    """
+
+    project: str = Field(min_length=1)
+    evaluators: list[str] = Field(min_length=1)
+    sample_rate: float = Field(default=1.0, gt=0, le=1)
+    lookback_hours: int = Field(default=24, ge=1)
+    window: int = Field(default=20, ge=1)
+    reference: int = Field(default=50, ge=1)
+    max_drop: Margin = 10
+    min_runs: int = Field(default=10, ge=1)
+
+
 class EvalConfig(Strict):
     """The whole eval.toml: one field per [section], each validated by its own model."""
 
@@ -186,6 +210,7 @@ class EvalConfig(Strict):
     tools: dict[str, ToolAccess] = Field(default_factory=dict)
     rules: RulesConfig
     costs: CostsConfig | None = None
+    online: OnlineConfig | None = None
     baseline: BaselineConfig | None = None
 
     @model_validator(mode="after")
